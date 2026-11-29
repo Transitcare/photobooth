@@ -61,6 +61,13 @@
   #settings p { max-width:520px; text-align:center; opacity:.8; font-size:15px; margin:4px 0; }
   #closeSettings { background:var(--green); color:var(--deep); font-size:20px; padding:12px 34px; margin-top:8px; }
 
+  /* Wrong browser */
+  #browser { background:var(--deep); padding:28px; text-align:center; gap:14px; z-index:25; }
+  #browser img { height:64px; }
+  #browser h3 { margin:4px 0 0; font-size:clamp(24px,5vw,34px); }
+  #browser p { max-width:520px; margin:0; font-size:18px; line-height:1.45; opacity:.9; }
+  #openChrome { display:inline-block; text-decoration:none; background:var(--green); color:var(--deep); font-size:22px; padding:16px 38px; margin-top:6px; }
+  #anyway { background:transparent; color:#fff; opacity:.7; font-size:15px; text-decoration:underline; padding:8px; }
   /* Error */
   #err { background:var(--deep); padding:30px; text-align:center; gap:16px; z-index:30; }
   #err p { max-width:560px; font-size:19px; line-height:1.4; }
@@ -101,6 +108,15 @@
   <label>Auto save <select id="setSave"><option value="1" selected>On</option><option value="0">Off</option></select></label>
   <p>Strips download to the phone's Downloads folder and show in Gallery / Google Photos. Nothing is uploaded anywhere.</p>
   <button id="closeSettings" class="btn">Close</button>
+</div>
+
+<div id="browser" class="screen">
+  <img src="" alt="" id="browserIcon">
+  <h3>Open this in Chrome to save photos</h3>
+  <p>This page is open inside another app's browser, which can't save the photo strips to this phone.</p>
+  <a id="openChrome" class="btn" href="intent://transitcare.github.io/photobooth/#Intent;scheme=https;package=com.android.chrome;end">Open in Chrome</a>
+  <p>If that button doesn't work, tap the &#8942; menu (top right) and choose <b>Open in Chrome</b>, or open the Chrome app and go to <b>transitcare.github.io/photobooth</b></p>
+  <button id="anyway" class="btn">Continue anyway (photos may not save)</button>
 </div>
 
 <div id="err" class="screen">
@@ -250,7 +266,18 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
   keepAwake();
 
-  startCamera();
+  // Android in-app browsers (Google app, Facebook, etc.) and other browsers often ignore downloads
+  function needsChrome() {
+    const ua = navigator.userAgent;
+    if (!/Android/i.test(ua)) return false;
+    const inApp = /; wv\)|GSA\/|FBAN|FBAV|Instagram|Snapchat|LinkedInApp|Line\/|MicroMessenger/i.test(ua);
+    const other = /SamsungBrowser|EdgA|OPR\/|Firefox|YaBrowser|UCBrowser|DuckDuckGo|MiuiBrowser|HeyTapBrowser/i.test(ua);
+    return inApp || other || !/Chrome\/\d+/.test(ua);
+  }
+  $('browserIcon').src = iconImg.src;
+  $('anyway').onclick = startCamera;
+
+  if (needsChrome()) show('browser'); else startCamera();
 })();
 </script>
 </body>
