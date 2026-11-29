@@ -46,11 +46,21 @@
 
   /* Result */
   #result { background:var(--deep); padding:2vh 4vw; gap:1.6vh; }
-  #result img { max-height:calc(100vh - 210px); max-width:80vw; box-shadow:0 10px 40px rgba(0,0,0,.5); border-radius:4px; }
+  #result img { max-height:calc(100vh - 300px); max-width:80vw; box-shadow:0 10px 40px rgba(0,0,0,.5); border-radius:4px; }
   #result .row { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; }
   #saved { color:var(--green); font-weight:700; font-size:clamp(16px,3vw,24px); text-align:center; min-height:1.3em; }
-  #doneBtn { background:var(--green); color:var(--deep); font-size:22px; padding:16px 40px; }
-  #againBtn, #shareBtn { background:transparent; color:#fff; border:2px solid rgba(255,255,255,.6); font-size:20px; padding:14px 28px; }
+  #shareBtn { background:var(--green); color:var(--deep); font-size:24px; padding:16px 46px; box-shadow:0 8px 30px rgba(0,0,0,.35); }
+  #againBtn, #doneBtn { background:transparent; color:#fff; border:2px solid rgba(255,255,255,.6); font-size:20px; padding:12px 28px; }
+  #controls { display:flex; flex-direction:column; align-items:center; gap:1.6vh; position:relative; z-index:2; pointer-events:none; }
+  #controls button { pointer-events:auto; }
+  #tapShare { position:fixed; inset:0; z-index:1; display:none; cursor:pointer; }
+  #result.tap #tapShare { display:block; }
+  #result.tap #shareBtn { display:none; }
+  #result.tap #saved { color:#fff; font-size:clamp(26px,5vw,42px); line-height:1.2; animation:pulse 1.6s infinite; }
+  @media (orientation: landscape) {
+    #result { flex-direction:row; gap:6vw; }
+    #result img { max-height:90vh; max-width:40vw; }
+  }
   #timer { font-size:15px; opacity:.7; }
 
   /* Settings panel */
@@ -92,21 +102,23 @@
 
 <div id="result" class="screen">
   <img id="stripImg" alt="Your photo strip">
+  <div id="controls">
   <div id="saved"></div>
+  <button id="shareBtn" class="btn">Save or Share</button>
   <div class="row">
-    <button id="doneBtn" class="btn">Done</button>
     <button id="againBtn" class="btn">Retake</button>
-    <button id="shareBtn" class="btn">Share / Print</button>
+    <button id="doneBtn" class="btn">Done</button>
   </div>
   <div id="timer"></div>
+  </div>
+  <div id="tapShare"></div>
 </div>
 
 <div id="settings" class="screen">
   <h3>Booth settings</h3>
   <label>Camera <select id="setCam"><option value="user">Front (guests see themselves)</option><option value="environment">Rear (better quality)</option></select></label>
   <label>Countdown <select id="setCount"><option>3</option><option selected>4</option><option>5</option></select> seconds</label>
-  <label>Auto save <select id="setSave"><option value="1" selected>On</option><option value="0">Off</option></select></label>
-  <p>Strips download to the phone's Downloads folder and show in Gallery / Google Photos. Nothing is uploaded anywhere.</p>
+  <p>After the photos, the strip opens in the phone's save / share menu so guests can save, print or send it. Nothing is uploaded unless someone chooses to share it.</p>
   <button id="closeSettings" class="btn">Close</button>
 </div>
 
@@ -131,14 +143,15 @@
   // Strip layout: 2 x 6 inch at 600 dpi (1200 x 3600). Matches the approved design at 2x scale.
   const W = 1200, H = 3600, PAD = 72, GAP = 56, PW = 1056, PH = 792, RADIUS = 8;
   const DEEP = '#003828', GREEN = '#8CC752';
-  const SHOTS = 3, RESULT_TIMEOUT = 25;
+  const SHOTS = 3, SHARE_DELAY = 5, RESULT_TIMEOUT = 60;
 
   const $ = id => document.getElementById(id);
   const video = $('video'), cv = $('cv'), ctx = cv.getContext('2d');
   const iconImg = new Image(); iconImg.src = document.querySelector('#start img').src;
 
-  const cfg = { cam: 'user', count: 4, autosave: true };
-  let stream = null, busy = false, lastBlob = null, lastName = '', resultTimer = null, wakeLock = null;
+  const cfg = { cam: 'user', count: 4 };
+  let stream = null, busy = false, lastBlob = null, lastName = '', resultTimer = null, shareTimer = null, wakeLock = null;
+  let canShareFiles = false, handled = false;
 
   function show(id) {
     for (const s of document.querySelectorAll('.screen')) s.classList.toggle('on', s.id === id);
@@ -161,7 +174,6 @@
       show('err');
     }
   }
-
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -205,7 +217,9 @@
     const d = new Date(), p = n => String(n).padStart(2, '0');
     return `TransitCare-EOY-2026_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
   }
+  const stripFile = () => new File([lastBlob], lastName, { type: 'image/jpeg' });
 
+  // Only used when the phone's share menu isn't available
   function download(blob, name) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
@@ -214,6 +228,7 @@
 
   async function runSession() {
     if (busy) return; busy = true;
+    stopTimers();
     try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
     const frames = [];
     show('count');
@@ -229,10 +244,49 @@
     lastBlob = await buildStrip(frames); lastName = fileName();
     const img = $('stripImg'); if (img.src) URL.revokeObjectURL(img.src);
     img.src = URL.createObjectURL(lastBlob);
-    if (cfg.autosave) { download(lastBlob, lastName); $('saved').textContent = 'Saved to this phone!'; }
-    else $('saved').textContent = '';
-    $('shareBtn').style.display = (navigator.canShare && navigator.canShare({ files: [new File([lastBlob], lastName, { type: 'image/jpeg' })] })) ? '' : 'none';
-    show('result'); busy = false; startResultTimer();
+    canShareFiles = !!(navigator.canShare && navigator.canShare({ files: [stripFile()] }));
+    handled = false;
+    show('result'); busy = false;
+    startShareCountdown(); startResultTimer();
+  }
+
+  // Count down, then try to open the save / share menu by itself
+  function startShareCountdown() {
+    clearInterval(shareTimer); setTap(false);
+    let t = SHARE_DELAY;
+    const tick = () => {
+      if (t <= 0) { clearInterval(shareTimer); autoShare(); return; }
+      $('saved').textContent = `Opening save options in ${t}...`; t--;
+    };
+    tick(); shareTimer = setInterval(tick, 1000);
+  }
+
+  async function autoShare() {
+    $('saved').textContent = '';
+    const ok = await saveOrShare(true);
+    // Chrome only opens the share menu straight after a tap, so fall back to one big tap target
+    if (!ok && !handled && $('result').classList.contains('on')) setTap(true);
+  }
+
+  async function saveOrShare(auto) {
+    clearInterval(shareTimer); setTap(false);
+    if (!lastBlob) return false;
+    if (!canShareFiles) {
+      if (auto) return false;
+      download(lastBlob, lastName); handled = true;
+      $('saved').textContent = 'Saved to this phone!'; startResultTimer();
+      return true;
+    }
+    clearInterval(resultTimer); $('timer').textContent = '';
+    try {
+      await navigator.share({ files: [stripFile()], title: 'TransitCare 2026 End of Year Celebration' });
+      handled = true; $('saved').textContent = 'All done! Tap Done to finish.';
+      startResultTimer(); return true;
+    } catch (e) {
+      startResultTimer();
+      if (e && e.name === 'AbortError') { handled = true; $('saved').textContent = ''; return true; } // guest closed the menu
+      return false;
+    }
   }
 
   function startResultTimer() {
@@ -240,23 +294,22 @@
     const tick = () => { $('timer').textContent = `Returning to start in ${t}s`; if (t-- <= 0) finish(); };
     tick(); resultTimer = setInterval(tick, 1000);
   }
-  function finish() {
-    clearInterval(resultTimer);
-    if (!cfg.autosave && lastBlob) download(lastBlob, lastName); // never lose a strip
-    lastBlob = null; show('start');
+  function stopTimers() { clearInterval(resultTimer); clearInterval(shareTimer); setTap(false); }
+  function setTap(on) {
+    $('result').classList.toggle('tap', on);
+    if (on) $('saved').textContent = 'Tap anywhere to save or share';
+    else if ($('saved').textContent.startsWith('Tap anywhere')) $('saved').textContent = '';
   }
+  function finish() { stopTimers(); lastBlob = null; show('start'); }
 
   $('go').onclick = runSession;
   $('doneBtn').onclick = finish;
-  $('againBtn').onclick = () => { clearInterval(resultTimer); lastBlob = null; runSession(); };
-  $('shareBtn').onclick = async () => {
-    clearInterval(resultTimer);
-    try { await navigator.share({ files: [new File([lastBlob], lastName, { type: 'image/jpeg' })], title: 'TransitCare 2026 End of Year Celebration' }); } catch (e) {}
-    startResultTimer();
-  };
+  $('againBtn').onclick = () => { stopTimers(); lastBlob = null; runSession(); };
+  $('shareBtn').onclick = () => saveOrShare(false);
+  $('tapShare').onclick = () => saveOrShare(false);
   $('settingsBtn').onclick = () => show('settings');
   $('closeSettings').onclick = async () => {
-    const cam = $('setCam').value; cfg.count = +$('setCount').value; cfg.autosave = $('setSave').value === '1';
+    const cam = $('setCam').value; cfg.count = +$('setCount').value;
     if (cam !== cfg.cam) { cfg.cam = cam; await startCamera(); } else show('start');
   };
   $('retryBtn').onclick = startCamera;
